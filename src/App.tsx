@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
+import { LaundryCanvasBackground } from './components/LaundryCanvasBackground';
 import { LoginPage } from './components/LoginPage';
 import { ActiveSection, Navbar } from './components/Navbar';
 import { OnboardingHero } from './components/OnboardingHero';
 import { OrderTrackingPanel } from './components/OrderTrackingPanel';
+import { OwnerDashboard } from './components/OwnerDashboard';
 import { PriceEstimator } from './components/PriceEstimator';
 import { ProfileAddressView } from './components/ProfileAddressView';
 import { ServiceCatalog } from './components/ServiceCatalog';
 import {
+  INITIAL_LAUNDRY_PARTNERS,
   INITIAL_ORDERS,
   INITIAL_REMINDER,
   ORDER_STATUS_STEPS,
@@ -16,6 +19,7 @@ import {
 import {
   CartItem,
   DeliverySpeed,
+  LaundryPartner,
   Order,
   OrderStatus,
   UserProfile,
@@ -26,6 +30,7 @@ const STORAGE_KEYS = {
   profile: 'laundryexpress_profile_v1',
   orders: 'laundryexpress_orders_v1',
   reminder: 'laundryexpress_reminder_v1',
+  partners: 'laundryexpress_partners_v1',
   session: 'laundryexpress_auth_session_v1',
 };
 
@@ -51,7 +56,18 @@ function readInitialSessionChoice(): 'authenticated' | 'guest' | null {
   }
 }
 
-const VALID_SECTIONS: ActiveSection[] = ['beranda', 'layanan', 'estimasi', 'tracking', 'profil'];
+const VALID_SECTIONS: ActiveSection[] = [
+  'beranda',
+  'layanan',
+  'estimasi',
+  'tracking',
+  'mitra',
+  'owner_outlets',
+  'owner_qris',
+  'profil',
+];
+
+const OWNER_SECTIONS: ActiveSection[] = ['mitra', 'owner_outlets', 'owner_qris', 'profil'];
 
 function parseHashRoute(): { isLogin: boolean; section: ActiveSection | null } {
   try {
@@ -82,6 +98,36 @@ export default function App() {
   });
   const [loginInitialMode, setLoginInitialMode] = useState<'login' | 'signup'>('login');
 
+  const [partners, setPartners] = useState<LaundryPartner[]>(() => {
+    const stored = readStorage<LaundryPartner[]>(STORAGE_KEYS.partners, INITIAL_LAUNDRY_PARTNERS);
+    const oldDefaults: Record<string, number> = {
+      'mitra-klinexpress': 7000,
+      'mitra-harumwangi': 6000,
+      'mitra-berkahclean': 6500,
+      'mitra-suryafresh': 8000,
+    };
+    const migratedStored = stored.map((partner) => {
+      const fresh = INITIAL_LAUNDRY_PARTNERS.find((p) => p.id === partner.id);
+      if (!fresh) return partner;
+      return {
+        ...partner,
+        rating: partner.rating ?? fresh.rating,
+        distanceKm: partner.distanceKm ?? fresh.distanceKm,
+        startingPrice:
+          oldDefaults[partner.id] === partner.startingPrice
+            ? fresh.startingPrice
+            : partner.startingPrice,
+      };
+    });
+    const missingDefaults = INITIAL_LAUNDRY_PARTNERS.filter(
+      (def) => !migratedStored.some((p) => p.id === def.id)
+    );
+    return [...migratedStored, ...missingDefaults];
+  });
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string>(
+    () => INITIAL_LAUNDRY_PARTNERS[0].id
+  );
+
   const [profile, setProfile] = useState<UserProfile>(() => {
     const stored = readStorage<UserProfile>(STORAGE_KEYS.profile, PERSONA_PRESETS[0].profile);
     if (stored.name === 'Aleena (Ririn)') return { ...stored, name: 'Ririn' };
@@ -91,9 +137,39 @@ export default function App() {
   const [orders, setOrders] = useState<Order[]>(() => {
     const stored = readStorage<Order[]>(STORAGE_KEYS.orders, INITIAL_ORDERS);
     return stored.map((order) => {
-      if (order.customerName === 'Aleena (Ririn)') return { ...order, customerName: 'Ririn' };
-      if (order.customerName === 'Chelsea (Chatlyn)') return { ...order, customerName: 'Chatlyn' };
-      return order;
+      let updated = order;
+      if (updated.customerName === 'Aleena (Ririn)') updated = { ...updated, customerName: 'Ririn' };
+      if (updated.customerName === 'Chelsea (Chatlyn)') updated = { ...updated, customerName: 'Chatlyn' };
+      if (updated.courierProviderName === 'Grab') {
+        updated = { ...updated, courierProviderName: 'GrabExpress' };
+      }
+      if (!updated.driverName) {
+        updated = {
+          ...updated,
+          driverName: updated.courierProvider === 'gojek' ? 'Bima Saputra' : 'Dimas Pratama',
+          driverPlate: updated.courierProvider === 'gojek' ? 'N 6219 DDE' : 'N 4128 ABG',
+          driverRating: 4.9,
+          handoverPin: updated.handoverPin || '4821',
+        };
+      }
+      if (
+        updated.id === 'LX-2026-0412' &&
+        (updated.pickupDeliveryFee === 0 ||
+          updated.platformFee === undefined ||
+          updated.totalAmount === 62500)
+      ) {
+        updated = {
+          ...updated,
+          items: INITIAL_ORDERS[0].items,
+          subtotalLaundry: 34000,
+          pickupDeliveryFee: 4000,
+          platformFee: 1000,
+          commissionFee: 2720,
+          netPartnerAmount: 31280,
+          totalAmount: 39000,
+        };
+      }
+      return updated;
     });
   });
   const [reminder, setReminder] = useState<WashReminder>(() =>
@@ -103,9 +179,18 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [deliverySpeed, setDeliverySpeed] = useState<DeliverySpeed>('reguler');
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [orderResetKey, setOrderResetKey] = useState(0);
   const [selectedOrderId, setSelectedOrderId] = useState<string>(
     orders[0]?.id ?? ''
   );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.partners, JSON.stringify(partners));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [partners]);
 
   useEffect(() => {
     try {
@@ -164,8 +249,15 @@ export default function App() {
   };
 
   const handleSuccessAuth = (newProfile: UserProfile, rememberMe: boolean) => {
+    const isOwner = newProfile.role === 'owner';
+    const targetSection: ActiveSection = isOwner
+      ? 'mitra'
+      : OWNER_SECTIONS.includes(activeSection) && activeSection !== 'mitra' && activeSection !== 'profil'
+        ? 'beranda'
+        : activeSection;
     setProfile({ ...newProfile, isSignedIn: true });
     setSessionChoice('authenticated');
+    setActiveSection(targetSection);
     setShowLoginPage(false);
     try {
       if (rememberMe) {
@@ -175,11 +267,40 @@ export default function App() {
         window.sessionStorage.setItem(STORAGE_KEYS.session, 'authenticated');
         window.localStorage.removeItem(STORAGE_KEYS.session);
       }
-      window.location.hash = `#/${activeSection}`;
+      window.location.hash = `#/${targetSection}`;
     } catch {
       // Ignore storage errors
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRegisterPartner = (newPartner: LaundryPartner) => {
+    setPartners((prev) => [newPartner, ...prev]);
+    setSelectedPartnerId(newPartner.id);
+  };
+
+  const handleUpdatePartner = (updatedPartner: LaundryPartner) => {
+    setPartners((prev) =>
+      prev.map((p) => (p.id === updatedPartner.id ? updatedPartner : p))
+    );
+  };
+
+  const handleTogglePartnerActive = (partnerId: string) => {
+    setPartners((prev) => {
+      const updated = prev.map((p) =>
+        p.id === partnerId ? { ...p, isActive: !p.isActive } : p
+      );
+      if (selectedPartnerId === partnerId) {
+        const stillActive = updated.find((p) => p.id === partnerId)?.isActive;
+        if (!stillActive) {
+          const fallback = updated.find((p) => p.isActive);
+          if (fallback) {
+            setSelectedPartnerId(fallback.id);
+          }
+        }
+      }
+      return updated;
+    });
   };
 
   const handleBrowseAsGuest = () => {
@@ -212,6 +333,10 @@ export default function App() {
 
   const handleLogout = () => {
     setProfile((prev) => ({ ...prev, isSignedIn: false }));
+    setCart([]);
+    setDeliverySpeed('reguler');
+    setIsCartOpen(false);
+    setOrderResetKey((prev) => prev + 1);
     setSessionChoice(null);
     setLoginInitialMode('login');
     setShowLoginPage(true);
@@ -273,7 +398,12 @@ export default function App() {
     setOrders((prev) => [newOrder, ...prev]);
     setSelectedOrderId(newOrder.id);
     setCart([]);
+    setDeliverySpeed('reguler');
+    setSelectedPartnerId(
+      partners.find((p) => p.isActive)?.id ?? INITIAL_LAUNDRY_PARTNERS[0].id
+    );
     setIsCartOpen(false);
+    setOrderResetKey((prev) => prev + 1);
     navigateTo('tracking');
   };
 
@@ -293,12 +423,15 @@ export default function App() {
         const nextStep = ORDER_STATUS_STEPS[currentIdx + 1];
         const nextStatus: OrderStatus = nextStep.key;
 
+        const courierLabel = order.courierProviderName || 'GrabExpress';
         const messageMap: Record<OrderStatus, string> = {
           diterima: `Pesanan ${order.id} telah diterima sistem.`,
-          dijemput: `Kurir LaundryExpress sedang dalam perjalanan menjemput cucian ke ${order.roomNumber}.`,
-          dicuci: `Cucian ${order.id} sudah tiba di outlet dan mulai dicuci terpisah.`,
+          dijemput: `Kurir ${courierLabel} sedang dalam perjalanan menjemput cucian ke ${order.roomNumber}.`,
+          dicuci: `Cucian ${order.id} sudah tiba di outlet ${
+            order.partnerName || 'mitra laundry'
+          } dan mulai dicuci terpisah.`,
           disetrika: `Proses cuci selesai! Cucian sedang dikeringkan tuntas dan disetrika uap rapi.`,
-          diantar: `Cucian bersih ${order.id} sudah selesai dan sedang diantar kurir menuju ${order.deliveryAddress}.`,
+          diantar: `Cucian bersih ${order.id} sudah selesai dan sedang diantar kurir ${courierLabel} menuju ${order.deliveryAddress}.`,
           selesai: `Pesanan ${order.id} telah diterima lengkap di ${order.roomNumber}. Terima kasih telah menggunakan LaundryExpress.`,
         };
 
@@ -314,6 +447,43 @@ export default function App() {
               channel: nextStatus === 'diantar' || nextStatus === 'dijemput' ? 'WhatsApp' : 'App',
               title: nextStep.label,
               message: messageMap[nextStatus],
+            },
+          ],
+        };
+      })
+    );
+  };
+
+  const handleConfirmPayment = (orderId: string) => {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+
+    setOrders((prev) =>
+      prev.map((order) => {
+        if (order.id !== orderId) return order;
+        const isCod =
+          order.paymentMethod.toLowerCase().includes('cod') ||
+          order.paymentMethod.toLowerCase().includes('bayar di tempat');
+        return {
+          ...order,
+          paymentStatus: 'paid',
+          notifications: [
+            ...order.notifications,
+            {
+              id: `notif-paid-${Date.now()}`,
+              timestamp: `${hh}:${mm} WIB`,
+              channel: 'App',
+              title: isCod ? 'Pembayaran COD Lunas' : 'Pembayaran Barcode QRIS Berhasil',
+              message: isCod
+                ? `Pembayaran tunai di tempat (COD) untuk order ${order.id} (${
+                    order.partnerName || 'Mitra Laundry'
+                  }) telah diterima melalui kurir ${order.courierProviderName || 'GrabExpress'}.`
+                : `Pembayaran QRIS untuk order ${order.id} (${
+                    order.partnerName || 'Mitra Laundry'
+                  }) telah terverifikasi. Driver ${
+                    order.courierProviderName || 'GrabExpress'
+                  } siap melakukan penjemputan.`,
             },
           ],
         };
@@ -348,7 +518,28 @@ export default function App() {
     );
   };
 
+  const handleRateOrder = (orderId: string, rating: number, review: string) => {
+    setOrders((prev) =>
+      prev.map((order) => {
+        if (order.id !== orderId) return order;
+        return {
+          ...order,
+          customerRating: rating,
+          customerReview: review || undefined,
+        };
+      })
+    );
+  };
+
   const totalCartItems = cart.length;
+  const isOwnerMode = profile.isSignedIn && profile.role === 'owner';
+  const effectiveSection: ActiveSection = isOwnerMode
+    ? OWNER_SECTIONS.includes(activeSection)
+      ? activeSection
+      : 'mitra'
+    : OWNER_SECTIONS.includes(activeSection) && activeSection !== 'profil'
+      ? 'beranda'
+      : activeSection;
 
   if (showLoginPage) {
     return (
@@ -356,131 +547,116 @@ export default function App() {
         initialMode={loginInitialMode}
         canReturnToApp={sessionChoice !== null}
         onSuccessAuth={handleSuccessAuth}
+        onRegisterPartner={handleRegisterPartner}
         onBrowseAsGuest={handleBrowseAsGuest}
       />
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-sky-50/70 text-zinc-900 pb-16 md:pb-0">
+    <div className="relative min-h-screen flex flex-col text-zinc-900 pb-16 md:pb-0">
+      <LaundryCanvasBackground />
       <Navbar
-        activeSection={activeSection}
+        activeSection={effectiveSection}
         onNavigate={navigateTo}
         cartCount={totalCartItems}
         onOpenCart={() => setIsCartOpen(true)}
+        isOwnerMode={isOwnerMode}
       />
 
       <main className="flex-1">
-        {activeSection === 'beranda' && (
-          <OnboardingHero
+        {isOwnerMode ? (
+          <OwnerDashboard
+            activeSection={effectiveSection}
             profile={profile}
-            onNavigate={navigateTo}
-            onOpenAuthModal={handleOpenAuthPage}
-          />
-        )}
-
-        {activeSection === 'layanan' && (
-          <ServiceCatalog
-            cart={cart}
-            onAddToCart={handleAddToCart}
-            onUpdateQuantity={handleUpdateQuantity}
-            onOpenCart={() => setIsCartOpen(true)}
-            onNavigate={navigateTo}
-          />
-        )}
-
-        {activeSection === 'estimasi' && (
-          <PriceEstimator
-            onApplyToCart={handleApplyEstimatorToCart}
-            onNavigate={navigateTo}
-          />
-        )}
-
-        {activeSection === 'tracking' && (
-          <OrderTrackingPanel
+            partners={partners}
             orders={orders}
-            selectedOrderId={selectedOrderId}
-            onSelectOrder={setSelectedOrderId}
+            onNavigate={navigateTo}
             onAdvanceOrderStatus={handleAdvanceOrderStatus}
-            onConfirmReceived={handleConfirmReceived}
-            reminder={reminder}
-            onUpdateReminder={setReminder}
-            onGoToServices={() => navigateTo('layanan')}
-            onNavigate={navigateTo}
-          />
-        )}
-
-        {activeSection === 'profil' && (
-          <ProfileAddressView
-            profile={profile}
+            onConfirmPayment={handleConfirmPayment}
+            onTogglePartnerActive={handleTogglePartnerActive}
+            onUpdatePartner={handleUpdatePartner}
+            onRegisterPartner={handleRegisterPartner}
             onSaveProfile={(updated) => setProfile(updated)}
-            onOpenLogin={() => handleOpenAuthPage('login')}
             onLogout={handleLogout}
-            onNavigate={navigateTo}
           />
+        ) : (
+          <>
+            {effectiveSection === 'beranda' && (
+              <OnboardingHero onNavigate={navigateTo} />
+            )}
+
+            {effectiveSection === 'layanan' && (
+              <ServiceCatalog
+                key={orderResetKey}
+                partners={partners}
+                selectedPartnerId={selectedPartnerId}
+                onSelectPartner={setSelectedPartnerId}
+                cart={cart}
+                onAddToCart={handleAddToCart}
+                onUpdateQuantity={handleUpdateQuantity}
+                onOpenCart={() => setIsCartOpen(true)}
+                onNavigate={navigateTo}
+              />
+            )}
+
+            {effectiveSection === 'estimasi' && (
+              <PriceEstimator
+                key={orderResetKey}
+                resetCount={orderResetKey}
+                onApplyToCart={handleApplyEstimatorToCart}
+                onNavigate={navigateTo}
+              />
+            )}
+
+            {effectiveSection === 'tracking' && (
+              <OrderTrackingPanel
+                orders={orders}
+                selectedOrderId={selectedOrderId}
+                onSelectOrder={setSelectedOrderId}
+                onAdvanceOrderStatus={handleAdvanceOrderStatus}
+                onConfirmPayment={handleConfirmPayment}
+                onConfirmReceived={handleConfirmReceived}
+                onRateOrder={handleRateOrder}
+                reminder={reminder}
+                onUpdateReminder={setReminder}
+                onGoToServices={() => navigateTo('layanan')}
+                onNavigate={navigateTo}
+              />
+            )}
+
+            {effectiveSection === 'profil' && (
+              <ProfileAddressView
+                profile={profile}
+                orders={orders}
+                onSaveProfile={(updated) => setProfile(updated)}
+                onOpenLogin={() => handleOpenAuthPage('login')}
+                onLogout={handleLogout}
+                onNavigate={navigateTo}
+              />
+            )}
+          </>
         )}
       </main>
 
-      <footer className="bg-sky-100/50 border-t border-sky-200/80 py-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-zinc-500">
-          <div>
-            <p className="font-display font-bold text-sm text-zinc-900">LaundryExpress</p>
-            <p className="mt-0.5">
-              On-Demand Laundry &amp; Express Delivery untuk Mahasiswa &amp; Umum
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-5">
-            <button
-              type="button"
-              onClick={() => navigateTo('layanan')}
-              className="hover:text-zinc-900 cursor-pointer"
-            >
-              Layanan
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('estimasi')}
-              className="hover:text-zinc-900 cursor-pointer"
-            >
-              Estimasi Harga
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('tracking')}
-              className="hover:text-zinc-900 cursor-pointer"
-            >
-              Lacak Pesanan
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('profil')}
-              className="hover:text-zinc-900 cursor-pointer"
-            >
-              Profil &amp; Alamat
-            </button>
-            <button
-              type="button"
-              onClick={() => (profile.isSignedIn ? handleLogout() : handleOpenAuthPage('login'))}
-              className="font-semibold text-rose-700 hover:text-rose-800 cursor-pointer"
-            >
-              {profile.isSignedIn ? 'Keluar Akun' : 'Halaman Login'}
-            </button>
-          </div>
-        </div>
-      </footer>
-
-      <CartCheckoutDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        cart={cart}
-        deliverySpeed={deliverySpeed}
-        onChangeDeliverySpeed={setDeliverySpeed}
-        onUpdateQuantity={handleUpdateQuantity}
-        onRemoveItem={handleRemoveItem}
-        profile={profile}
-        onGoToProfile={() => navigateTo('profil')}
-        onPlaceOrder={handlePlaceOrder}
-      />
+      {!isOwnerMode && (
+        <CartCheckoutDrawer
+          key={orderResetKey}
+          isOpen={isCartOpen}
+          onClose={() => setIsCartOpen(false)}
+          partners={partners}
+          selectedPartnerId={selectedPartnerId}
+          onSelectPartner={setSelectedPartnerId}
+          cart={cart}
+          deliverySpeed={deliverySpeed}
+          onChangeDeliverySpeed={setDeliverySpeed}
+          onUpdateQuantity={handleUpdateQuantity}
+          onRemoveItem={handleRemoveItem}
+          profile={profile}
+          onGoToProfile={() => navigateTo('profil')}
+          onPlaceOrder={handlePlaceOrder}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 {
   "name": "LaundryExpress",
-  "description": "Platform pemesanan laundry on-demand dengan layanan pickup \u0026 delivery langsung ke lokasi, opsi Laundry Express kilat, estimasi biaya otomatis, dan pelacakan status real-time untuk mahasiswa dan umum.",
+  "description": "Platform penghubung semua pemilik usaha laundry dan pelanggan (fokus mahasiswa dan umum) dengan portal mitra laundry, pemesanan on-demand, opsi Express kilat, estimasi biaya otomatis, dan pelacakan status real-time.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

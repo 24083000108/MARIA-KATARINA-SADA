@@ -2,7 +2,11 @@ export type ServiceCategory = 'kiloan' | 'express' | 'satuan' | 'paket';
 
 export type DeliverySpeed = 'reguler' | 'express';
 
-export type PaymentMethodId = 'qris' | 'gopay' | 'ovo' | 'shopeepay' | 'va_bca';
+export type PaymentMethodId = 'qris' | 'gopay' | 'ovo' | 'shopeepay' | 'va_bca' | 'cod';
+
+export type CourierProviderId = 'grab' | 'gojek';
+
+export type UserRole = 'customer' | 'owner';
 
 export type OrderStatus =
   | 'diterima'
@@ -11,6 +15,23 @@ export type OrderStatus =
   | 'disetrika'
   | 'diantar'
   | 'selesai';
+
+export interface LaundryPartner {
+  id: string;
+  name: string;
+  ownerName: string;
+  area: string;
+  address: string;
+  openHours: string;
+  supportsExpress: boolean;
+  pickupEta: string;
+  startingPrice: number;
+  completedOrders: number;
+  specialty: string;
+  rating?: number;
+  distanceKm?: number;
+  isActive: boolean;
+}
 
 export interface LaundryService {
   id: string;
@@ -39,6 +60,8 @@ export interface GarmentType {
 
 export interface UserProfile {
   isSignedIn: boolean;
+  role?: UserRole;
+  managedPartnerId?: string;
   name: string;
   email?: string;
   phone: string;
@@ -84,6 +107,14 @@ export interface OrderItemSnapshot {
 export interface Order {
   id: string;
   createdAt: string;
+  partnerId?: string;
+  partnerName?: string;
+  courierProvider?: CourierProviderId;
+  courierProviderName?: string;
+  driverName?: string;
+  driverPlate?: string;
+  driverRating?: number;
+  handoverPin?: string;
   items: OrderItemSnapshot[];
   deliverySpeed: DeliverySpeed;
   pickupSchedule: PickupSchedule;
@@ -93,13 +124,19 @@ export interface Order {
   customerPhone: string;
   washPreference: string;
   paymentMethod: string;
+  paymentStatus?: 'pending' | 'paid';
   subtotalLaundry: number;
   expressFee: number;
   pickupDeliveryFee: number;
+  platformFee?: number;
+  commissionFee?: number;
+  netPartnerAmount?: number;
   totalAmount: number;
   status: OrderStatus;
   estimatedCompletion: string;
   confirmedReceived: boolean;
+  customerRating?: number;
+  customerReview?: string;
   notifications: OrderNotification[];
 }
 

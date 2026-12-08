@@ -1,37 +1,52 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeft,
+  Banknote,
   Calendar,
   CheckCircle2,
+  Clock,
   CreditCard,
   MapPin,
   Minus,
   Moon,
   Plus,
+  QrCode,
   ShoppingBag,
   Trash2,
+  Truck,
   X,
   Zap,
 } from 'lucide-react';
 import {
-  FREE_DELIVERY_THRESHOLD,
+  COURIER_PARTNERS,
   LAUNDRY_SERVICES,
   PAYMENT_METHODS,
-  PICKUP_DELIVERY_BASE_FEE,
   PICKUP_SLOTS,
+  PLATFORM_COMMISSION_RATE,
+  PLATFORM_SERVICE_FEE,
+  assignCourierDriver,
   formatRupiah,
+  getOrderPaymentBreakdown,
 } from '../data/services';
 import {
   CartItem,
+  CourierProviderId,
   DeliverySpeed,
+  LaundryPartner,
   Order,
   OrderItemSnapshot,
   PaymentMethodId,
   UserProfile,
 } from '../types/laundry';
+import { QrisPaymentCard } from './QrisPaymentCard';
 
 interface CartCheckoutDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  partners: LaundryPartner[];
+  selectedPartnerId: string;
+  onSelectPartner: (partnerId: string) => void;
   cart: CartItem[];
   deliverySpeed: DeliverySpeed;
   onChangeDeliverySpeed: (speed: DeliverySpeed) => void;
@@ -45,6 +60,9 @@ interface CartCheckoutDrawerProps {
 export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   isOpen,
   onClose,
+  partners,
+  selectedPartnerId,
+  onSelectPartner,
   cart,
   deliverySpeed,
   onChangeDeliverySpeed,
@@ -56,20 +74,47 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 }) => {
   const [pickupDate, setPickupDate] = useState<'Hari Ini' | 'Besok'>('Hari Ini');
   const [slotId, setSlotId] = useState<string>('malam');
+  const [courierProviderId, setCourierProviderId] = useState<CourierProviderId>('grab');
   const [deliveryBackToKost, setDeliveryBackToKost] = useState<boolean>(true);
   const [paymentMethodId, setPaymentMethodId] = useState<PaymentMethodId>('qris');
   const [addressError, setAddressError] = useState<string>('');
+  const [pendingQrisOrder, setPendingQrisOrder] = useState<Order | null>(null);
+  const [qrisSecondsLeft, setQrisSecondsLeft] = useState<number>(900);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setPendingQrisOrder(null);
+      setQrisSecondsLeft(900);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!pendingQrisOrder) return;
+    const timer = window.setInterval(() => {
+      setQrisSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pendingQrisOrder]);
+
+  const selectedCourier =
+    COURIER_PARTNERS.find((c) => c.id === courierProviderId) || COURIER_PARTNERS[0];
 
   const cartDetails = useMemo(() => {
     const snapshots: OrderItemSnapshot[] = [];
     let baseSubtotal = 0;
     let expressAdded = 0;
     let hasExpressEligible = false;
+    let estimatedKg = 0;
 
     for (const item of cart) {
       const srv = LAUNDRY_SERVICES.find((s) => s.id === item.serviceId);
       if (!srv) continue;
       if (srv.expressEligible) hasExpressEligible = true;
+      if (srv.unit === 'kg') {
+        estimatedKg += item.quantity;
+      } else if (srv.id === 'paket-hemat-kost') {
+        estimatedKg += item.quantity * 5;
+      }
 
       const isExpressApplied =
         deliverySpeed === 'express' && srv.expressEligible && srv.category !== 'express';
@@ -93,16 +138,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     }
 
     const subtotalLaundry = baseSubtotal + expressAdded;
-    const qualifiesFree = subtotalLaundry >= FREE_DELIVERY_THRESHOLD;
     const pickupDeliveryFee =
-      snapshots.length === 0
-        ? 0
-        : deliveryBackToKost
-          ? qualifiesFree
-            ? 0
-            : PICKUP_DELIVERY_BASE_FEE
-          : 0;
-    const totalAmount = subtotalLaundry + pickupDeliveryFee;
+      snapshots.length === 0 ? 0 : deliveryBackToKost ? selectedCourier.fee : 0;
+    const platformFee = snapshots.length === 0 ? 0 : PLATFORM_SERVICE_FEE;
+    const commissionFee = Math.round(subtotalLaundry * PLATFORM_COMMISSION_RATE);
+    const netPartnerAmount = Math.max(0, subtotalLaundry - commissionFee);
+    const platformTotalIncome = platformFee + commissionFee;
+    const totalAmount = subtotalLaundry + pickupDeliveryFee + platformFee;
 
     return {
       snapshots,
@@ -110,11 +152,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       expressAdded,
       subtotalLaundry,
       pickupDeliveryFee,
-      qualifiesFree,
+      platformFee,
+      commissionFee,
+      netPartnerAmount,
+      platformTotalIncome,
       totalAmount,
       hasExpressEligible,
+      estimatedKg,
     };
-  }, [cart, deliverySpeed, deliveryBackToKost]);
+  }, [cart, deliverySpeed, deliveryBackToKost, selectedCourier]);
 
   if (!isOpen) return null;
 
@@ -122,14 +168,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const selectedPayment =
     PAYMENT_METHODS.find((p) => p.id === paymentMethodId) || PAYMENT_METHODS[0];
 
-  const handleCheckout = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profile.name.trim() || !profile.address.trim() || !profile.roomNumber.trim()) {
-      setAddressError('Mohon lengkapi nama dan alamat penjemputan terlebih dahulu.');
-      return;
-    }
-    setAddressError('');
+  const activePartners = partners.filter((p) => p.isActive);
+  const chosenPartner =
+    activePartners.find((p) => p.id === selectedPartnerId) ||
+    activePartners[0] ||
+    partners[0];
 
+  const buildOrderDraft = (paymentStatus: 'paid' | 'pending'): Order => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
@@ -140,9 +185,26 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       deliverySpeed === 'express' ||
       cartDetails.snapshots.some((i) => i.serviceId === 'express-seragam-mendesak');
 
-    const newOrder: Order = {
+    const partnerLabel = chosenPartner?.name || 'KlinExpress 24 Jam';
+    const assignedDriver = assignCourierDriver(selectedCourier.id);
+    const paymentLabel =
+      paymentStatus === 'paid'
+        ? `Pembayaran ${selectedPayment.name} Lunas`
+        : paymentMethodId === 'cod'
+          ? 'Bayar di Tempat (COD) Terjadwal'
+          : 'Menunggu Scan Barcode QRIS';
+
+    return {
       id: newOrderId,
       createdAt: `Hari ini, ${hh}:${mm} WIB`,
+      partnerId: chosenPartner?.id,
+      partnerName: partnerLabel,
+      courierProvider: selectedCourier.id,
+      courierProviderName: selectedCourier.name,
+      driverName: assignedDriver.driverName,
+      driverPlate: assignedDriver.driverPlate,
+      driverRating: assignedDriver.driverRating,
+      handoverPin: assignedDriver.handoverPin,
       items: cartDetails.snapshots,
       deliverySpeed: isExpress ? 'express' : 'reguler',
       pickupSchedule: {
@@ -157,9 +219,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       customerPhone: profile.phone,
       washPreference: profile.washPreference,
       paymentMethod: selectedPayment.name,
+      paymentStatus,
       subtotalLaundry: cartDetails.baseSubtotal,
       expressFee: cartDetails.expressAdded,
       pickupDeliveryFee: cartDetails.pickupDeliveryFee,
+      platformFee: cartDetails.platformFee,
+      commissionFee: cartDetails.commissionFee,
+      netPartnerAmount: cartDetails.netPartnerAmount,
       totalAmount: cartDetails.totalAmount,
       status: 'diterima',
       estimatedCompletion: isExpress
@@ -171,20 +237,82 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           id: `notif-${Date.now()}`,
           timestamp: `${hh}:${mm} WIB`,
           channel: 'App',
-          title: 'Pembayaran Berhasil & Pesanan Diterima',
-          message: `Order ${newOrderId} terkonfirmasi via ${selectedPayment.name}. Kurir akan menjemput pada ${pickupDate} (${selectedSlot.label}) di ${profile.kostName}, ${profile.roomNumber}.`,
+          title: `${paymentLabel} & Pesanan Masuk ke ${partnerLabel}`,
+          message: `Order ${newOrderId} terhubung ke kasir ${partnerLabel}. Driver ${selectedCourier.name} (${assignedDriver.driverName} · ${assignedDriver.driverPlate}) ditugaskan menjemput pada ${pickupDate} (${selectedSlot.label}). PIN serah terima: #${assignedDriver.handoverPin}.`,
         },
         {
           id: `notif-wa-${Date.now()}`,
           timestamp: `${hh}:${mm} WIB`,
           channel: 'WhatsApp',
-          title: 'Pengingat Penjemputan Terjadwal',
-          message: `Halo ${profile.name}, pesanan laundry kamu sudah masuk jadwal jemput kurir LaundryExpress (${selectedSlot.label}).`,
+          title: `Driver ${selectedCourier.name} Terhubung`,
+          message: `Halo ${profile.name}, driver ${selectedCourier.name} (${assignedDriver.driverName}) akan menjemput cucian ke ${profile.roomNumber} untuk diantar ke ${partnerLabel}. Tunjukkan PIN #${assignedDriver.handoverPin} saat serah terima.`,
+        },
+      ],
+    };
+  };
+
+  const handleCheckout = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile.name.trim() || !profile.address.trim() || !profile.roomNumber.trim()) {
+      setAddressError('Mohon lengkapi nama dan alamat penjemputan terlebih dahulu.');
+      return;
+    }
+    setAddressError('');
+
+    if (paymentMethodId === 'qris') {
+      setPendingQrisOrder(buildOrderDraft('pending'));
+      setQrisSecondsLeft(900);
+      return;
+    }
+
+    if (paymentMethodId === 'cod') {
+      onPlaceOrder(buildOrderDraft('pending'));
+      return;
+    }
+
+    onPlaceOrder(buildOrderDraft('paid'));
+  };
+
+  const handleConfirmQrisPaid = () => {
+    if (!pendingQrisOrder) return;
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+
+    const paidOrder: Order = {
+      ...pendingQrisOrder,
+      paymentStatus: 'paid',
+      notifications: [
+        ...pendingQrisOrder.notifications.slice(1),
+        {
+          id: `notif-qris-${Date.now()}`,
+          timestamp: `${hh}:${mm} WIB`,
+          channel: 'App',
+          title: 'Pembayaran Barcode QRIS Berhasil',
+          message: `Pembayaran QRIS sebesar ${formatRupiah(
+            pendingQrisOrder.totalAmount
+          )} untuk ${pendingQrisOrder.partnerName} telah terverifikasi. Driver ${
+            pendingQrisOrder.courierProviderName || 'GrabExpress'
+          } siap menuju lokasi.`,
         },
       ],
     };
 
-    onPlaceOrder(newOrder);
+    setPendingQrisOrder(null);
+    onPlaceOrder(paidOrder);
+  };
+
+  const handlePlaceQrisLater = () => {
+    if (!pendingQrisOrder) return;
+    const order = pendingQrisOrder;
+    setPendingQrisOrder(null);
+    onPlaceOrder(order);
+  };
+
+  const formatCountdown = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
   return (
@@ -201,9 +329,15 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       >
         <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2.5">
-            <ShoppingBag className="w-5 h-5 text-rose-600" />
+            {pendingQrisOrder ? (
+              <QrCode className="w-5 h-5 text-rose-600" />
+            ) : (
+              <ShoppingBag className="w-5 h-5 text-rose-600" />
+            )}
             <h2 className="font-display text-lg font-bold text-zinc-900">
-              Keranjang & Jadwal Penjemputan
+              {pendingQrisOrder
+                ? 'Scan Barcode Pembayaran QRIS'
+                : 'Keranjang & Jadwal Penjemputan'}
             </h2>
           </div>
           <button
@@ -216,7 +350,116 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
           </button>
         </div>
 
-        {cartDetails.snapshots.length === 0 ? (
+        {pendingQrisOrder ? (
+          <div className="flex-1 overflow-y-auto p-6 space-y-5 flex flex-col justify-between">
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPendingQrisOrder(null)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-600 hover:text-rose-700 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Ubah Pesanan / Metode Bayar</span>
+                </button>
+                <div className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-rose-700 tabular-nums">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Berlaku {formatCountdown(qrisSecondsLeft)}</span>
+                </div>
+              </div>
+
+              <QrisPaymentCard
+                merchantName={pendingQrisOrder.partnerName || 'LaundryExpress'}
+                amount={pendingQrisOrder.totalAmount}
+                referenceId={pendingQrisOrder.id}
+              />
+
+              {(() => {
+                const qrisBreakdown = getOrderPaymentBreakdown(pendingQrisOrder);
+                return (
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-3 text-xs text-zinc-600">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span>Jasa Laundry ({pendingQrisOrder.partnerName})</span>
+                        <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                          {formatRupiah(qrisBreakdown.laundryGross)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Ongkos Kurir {pendingQrisOrder.courierProviderName}</span>
+                        <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                          {formatRupiah(qrisBreakdown.courierFee)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Biaya Layanan Aplikasi</span>
+                        <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                          {formatRupiah(qrisBreakdown.platformFee)}
+                        </span>
+                      </div>
+                      <div className="pt-1.5 border-t border-zinc-200 flex items-center justify-between font-bold text-zinc-900">
+                        <span>Total Tagihan QRIS</span>
+                        <span className="font-mono tabular-nums">
+                          {formatRupiah(pendingQrisOrder.totalAmount)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-zinc-200 space-y-1">
+                      <p className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                        Pembagian Otomatis 3 Pihak
+                      </p>
+                      <div className="flex items-center justify-between">
+                        <span>Pemilik {pendingQrisOrder.partnerName} (92% jasa)</span>
+                        <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                          {formatRupiah(qrisBreakdown.netPartnerAmount)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Kurir {pendingQrisOrder.courierProviderName}</span>
+                        <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                          {formatRupiah(qrisBreakdown.courierFee)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Aplikasi LaundryExpress ({formatRupiah(PLATFORM_SERVICE_FEE)} + komisi 8%)</span>
+                        <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                          {formatRupiah(qrisBreakdown.platformTotalIncome)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-zinc-200 flex items-center justify-between">
+                      <span>Jadwal Penjemputan</span>
+                      <span className="font-medium text-zinc-900">
+                        {pendingQrisOrder.pickupSchedule.date},{' '}
+                        {pendingQrisOrder.pickupSchedule.slotLabel}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="pt-4 border-t border-zinc-200 space-y-2.5">
+              <button
+                type="button"
+                onClick={handleConfirmQrisPaid}
+                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Konfirmasi Sudah Bayar QRIS &amp; Panggil Kurir</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePlaceQrisLater}
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-semibold text-zinc-700 cursor-pointer"
+              >
+                Simpan Pesanan &amp; Scan QRIS di Halaman Tracking
+              </button>
+            </div>
+          </div>
+        ) : cartDetails.snapshots.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
             <ShoppingBag className="w-10 h-10 text-zinc-300 mb-3" />
             <h3 className="font-display text-lg font-bold text-zinc-900">
@@ -285,12 +528,69 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     </div>
                   ))}
                 </div>
+
+                {cartDetails.estimatedKg > 15 && (
+                  <div
+                    role="alert"
+                    className="mt-3 p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="text-xs leading-relaxed space-y-1.5">
+                      <p className="font-bold">
+                        Peringatan: Total cucian {cartDetails.estimatedKg} kg melebihi batas kurir motor (maks. 15 kg)
+                      </p>
+                      <p className="text-amber-900">
+                        Kurir motor {selectedCourier.name} hanya mampu membawa maksimal 15 kg.
+                        Kurangi berat cucian, bagi menjadi 2 pesanan terpisah, atau pilih antar/ambil
+                        sendiri ke outlet.
+                      </p>
+                      {deliveryBackToKost && (
+                        <button
+                          type="button"
+                          onClick={() => setDeliveryBackToKost(false)}
+                          className="inline-flex items-center px-2.5 py-1 rounded-lg bg-amber-900 hover:bg-amber-800 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Ubah ke Antar / Ambil Sendiri ke Outlet
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="checkout-partner-select"
+                  className="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2"
+                >
+                  Mitra Outlet Laundry
+                </label>
+                <select
+                  id="checkout-partner-select"
+                  value={selectedPartnerId}
+                  onChange={(e) => onSelectPartner(e.target.value)}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-zinc-300 bg-white text-sm font-medium text-zinc-900 focus:outline-none focus:ring-2 focus:ring-rose-600"
+                >
+                  {partners
+                    .filter((p) => p.isActive)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.area}
+                        {p.distanceKm ? ` · ${p.distanceKm} km` : ''}) — ★{' '}
+                        {(p.rating ?? 4.8).toFixed(1)} · {p.pickupEta}
+                      </option>
+                    ))}
+                </select>
+                <p className="text-[11px] text-zinc-500 mt-1.5">
+                  Pesanan otomatis terhubung ke aplikasi kasir outlet &amp; driver {selectedCourier.name}{' '}
+                  terdekat (seperti sistem GrabFood / ShopeeFood).
+                </p>
               </div>
 
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                    2. Alamat Penjemputan & Pengantaran
+                    2. Alamat Penjemputan &amp; Pengantaran
                   </h3>
                   <button
                     type="button"
@@ -310,7 +610,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     <div className="text-sm">
                       <p className="font-semibold text-zinc-900">
                         {profile.name || 'Pengguna Belum Mengisi Nama'} ·{' '}
-                        {profile.roomNumber || 'Nomor Kamar Belum Diisi'}
+                        {profile.roomNumber || 'Detail Unit Belum Diisi'}
                       </p>
                       <p className="text-xs text-zinc-600 mt-0.5">
                         {profile.kostName ? `${profile.kostName}, ` : ''}
@@ -331,8 +631,59 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               <div>
                 <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">
-                  3. Jadwal Penjemputan Kurir
+                  3. Mitra Kurir Jemput &amp; Antar (GrabExpress / Gojek)
                 </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                  {COURIER_PARTNERS.map((courier) => {
+                    const selected = courierProviderId === courier.id;
+                    return (
+                      <button
+                        key={courier.id}
+                        type="button"
+                        onClick={() => setCourierProviderId(courier.id)}
+                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          selected
+                            ? 'border-rose-600 bg-rose-50/50 ring-1 ring-rose-600'
+                            : 'border-zinc-200 bg-white hover:border-zinc-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-sm font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                            <Truck className={`w-4 h-4 ${courier.accentClass}`} />
+                            <span>{courier.name}</span>
+                          </span>
+                          <span className="text-xs font-mono font-bold text-zinc-900 tabular-nums shrink-0">
+                            {formatRupiah(courier.fee)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+                          Kurir Motor · Maks. 15 kg · {courier.eta}
+                        </p>
+                        <p className="text-xs text-zinc-600 mt-1 leading-relaxed">
+                          {courier.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {cartDetails.estimatedKg > 15 && deliveryBackToKost && (
+                  <div
+                    role="alert"
+                    className="mb-4 p-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex items-start gap-2 text-xs"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      Muatan saat ini <strong className="font-mono">{cartDetails.estimatedKg} kg</strong>{' '}
+                      melebihi batas kurir motor (maks. 15 kg). Pertimbangkan memecah menjadi 2 order
+                      atau antar sendiri.
+                    </span>
+                  </div>
+                )}
+
+                <h4 className="text-xs font-semibold text-zinc-700 mb-2">
+                  Jadwal Penjemputan {selectedCourier.brand}
+                </h4>
                 <div className="flex items-center gap-2 mb-3">
                   {(['Hari Ini', 'Besok'] as const).map((day) => (
                     <button
@@ -380,7 +731,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
 
               <div>
                 <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">
-                  4. Kecepatan Pengerjaan & Pengantaran
+                  4. Kecepatan Pengerjaan &amp; Pengantaran
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                   <button
@@ -423,15 +774,18 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                     className="mt-0.5 w-4 h-4 accent-rose-600"
                   />
                   <span>
-                    Antar kembali pakaian bersih langsung ke alamat Anda (Gratis mulai{' '}
-                    {formatRupiah(FREE_DELIVERY_THRESHOLD)})
+                    Gunakan kurir antar-jemput {selectedCourier.name} (
+                    <span className="font-mono font-semibold text-zinc-900">
+                      {formatRupiah(selectedCourier.fee)}
+                    </span>
+                    ) — hapus centang jika antar/ambil sendiri ke outlet
                   </span>
                 </label>
               </div>
 
               <div>
                 <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">
-                  5. Metode Pembayaran Digital
+                  5. Metode Pembayaran
                 </h3>
                 <div className="space-y-2">
                   {PAYMENT_METHODS.map((pm) => {
@@ -458,7 +812,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                             <p className="text-xs text-zinc-500">{pm.desc}</p>
                           </div>
                         </div>
-                        <CreditCard className="w-4 h-4 text-zinc-400 shrink-0" />
+                        {pm.id === 'qris' ? (
+                          <QrCode className="w-4 h-4 text-rose-600 shrink-0" />
+                        ) : pm.id === 'cod' ? (
+                          <Banknote className="w-4 h-4 text-emerald-700 shrink-0" />
+                        ) : (
+                          <CreditCard className="w-4 h-4 text-zinc-400 shrink-0" />
+                        )}
                       </label>
                     );
                   })}
@@ -469,7 +829,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
             <div className="p-6 border-t border-zinc-200 bg-zinc-50 shrink-0 space-y-3">
               <div className="space-y-1.5 text-xs text-zinc-600">
                 <div className="flex justify-between">
-                  <span>Subtotal Layanan</span>
+                  <span>Jasa Laundry ({chosenPartner?.name || 'Outlet'})</span>
                   <span className="font-mono tabular-nums">
                     {formatRupiah(cartDetails.baseSubtotal)}
                   </span>
@@ -483,11 +843,17 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>Ongkos Pickup & Delivery</span>
+                  <span>Ongkos Kurir {selectedCourier.name} (Jemput &amp; Antar)</span>
                   <span className="font-mono tabular-nums">
                     {cartDetails.pickupDeliveryFee === 0
-                      ? 'GRATIS'
+                      ? 'Rp 0 (Antar sendiri)'
                       : formatRupiah(cartDetails.pickupDeliveryFee)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Biaya Layanan Aplikasi</span>
+                  <span className="font-mono tabular-nums">
+                    {formatRupiah(cartDetails.platformFee)}
                   </span>
                 </div>
                 <div className="pt-2 border-t border-zinc-200 flex justify-between items-baseline text-zinc-900">
@@ -498,12 +864,50 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 </div>
               </div>
 
+              <div className="rounded-xl border border-zinc-200 bg-white p-3 space-y-1 text-[11px] text-zinc-600">
+                <p className="font-semibold text-zinc-700">
+                  Pembagian Pembayaran 3 Pihak (Otomatis):
+                </p>
+                <div className="flex justify-between">
+                  <span>Pemilik Laundry ({chosenPartner?.name || 'Outlet'}, net 92%)</span>
+                  <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                    {formatRupiah(cartDetails.netPartnerAmount)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Kurir {selectedCourier.name} (100% ongkos)</span>
+                  <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                    {formatRupiah(cartDetails.pickupDeliveryFee)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Aplikasi LaundryExpress ({formatRupiah(PLATFORM_SERVICE_FEE)} + komisi 8%)</span>
+                  <span className="font-mono font-semibold text-zinc-900 tabular-nums">
+                    {formatRupiah(cartDetails.platformTotalIncome)}
+                  </span>
+                </div>
+              </div>
+
               <button
                 type="submit"
                 className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Bayar via {selectedPayment.name} & Jemput Sekarang</span>
+                {paymentMethodId === 'qris' ? (
+                  <>
+                    <QrCode className="w-4 h-4" />
+                    <span>Tampilkan Barcode QRIS &amp; Pesan {selectedCourier.brand}</span>
+                  </>
+                ) : paymentMethodId === 'cod' ? (
+                  <>
+                    <Banknote className="w-4 h-4" />
+                    <span>Pesan &amp; Bayar di Tempat (COD) via {selectedCourier.brand}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Bayar via {selectedPayment.name} &amp; Jemput {selectedCourier.brand}</span>
+                  </>
+                )}
               </button>
             </div>
           </form>

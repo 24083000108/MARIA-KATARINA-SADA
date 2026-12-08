@@ -20,3 +20,7 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+.card-elevated {
+  box-shadow: 0 10px 30px -14px rgba(14, 116, 144, 0.14);
+}

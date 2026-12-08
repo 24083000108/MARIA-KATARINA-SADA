@@ -1,36 +1,50 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Calculator, Minus, Plus, RotateCcw, ShoppingBag, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Calculator, Minus, Plus, RotateCcw, ShoppingBag, Zap } from 'lucide-react';
 import {
-  FREE_DELIVERY_THRESHOLD,
+  COURIER_PARTNERS,
   GARMENT_ESTIMATOR_ITEMS,
   LAUNDRY_SERVICES,
-  PICKUP_DELIVERY_BASE_FEE,
+  PLATFORM_COMMISSION_RATE,
+  PLATFORM_SERVICE_FEE,
   formatRupiah,
 } from '../data/services';
-import { DeliverySpeed } from '../types/laundry';
+import { CourierProviderId, DeliverySpeed } from '../types/laundry';
 import { ActiveSection } from './Navbar';
 
 interface PriceEstimatorProps {
+  resetCount?: number;
   onApplyToCart: (serviceId: string, quantity: number, speed: DeliverySpeed) => void;
   onNavigate?: (section: ActiveSection) => void;
 }
 
 export const PriceEstimator: React.FC<PriceEstimatorProps> = ({
+  resetCount = 0,
   onApplyToCart,
   onNavigate,
 }) => {
   const [selectedServiceId, setSelectedServiceId] = useState<string>('cuci-setrika-reguler');
   const [speed, setSpeed] = useState<DeliverySpeed>('reguler');
   const [includePickupDelivery, setIncludePickupDelivery] = useState<boolean>(true);
-  const [manualWeight, setManualWeight] = useState<number>(3);
+  const [courierProviderId, setCourierProviderId] = useState<CourierProviderId>('grab');
+  const [manualWeight, setManualWeight] = useState<number>(resetCount > 0 ? 2 : 3);
   const [useGarmentHelper, setUseGarmentHelper] = useState<boolean>(true);
-  const [garmentCounts, setGarmentCounts] = useState<Record<string, number>>({
-    kaos: 6,
-    kemeja: 2,
-    celana_jeans: 2,
-    jaket: 1,
-    handuk: 1,
-  });
+  const [garmentCounts, setGarmentCounts] = useState<Record<string, number>>(
+    resetCount > 0
+      ? {
+          kaos: 0,
+          kemeja: 0,
+          celana_jeans: 0,
+          jaket: 0,
+          handuk: 0,
+        }
+      : {
+          kaos: 6,
+          kemeja: 2,
+          celana_jeans: 2,
+          jaket: 1,
+          handuk: 1,
+        }
+  );
 
   const selectedService =
     LAUNDRY_SERVICES.find((s) => s.id === selectedServiceId) || LAUNDRY_SERVICES[0];
@@ -55,29 +69,34 @@ export const PriceEstimator: React.FC<PriceEstimatorProps> = ({
       ? 'express'
       : 'reguler';
 
+  const selectedCourier =
+    COURIER_PARTNERS.find((c) => c.id === courierProviderId) || COURIER_PARTNERS[0];
+
   const calculation = useMemo(() => {
     const baseSubtotal = selectedService.price * effectiveQty;
     const isExpressActive = effectiveSpeed === 'express';
     const expressMultiplier = isExpressActive ? selectedService.expressMultiplier : 1;
     const laundryTotal = Math.round(baseSubtotal * expressMultiplier);
     const expressAddition = laundryTotal - baseSubtotal;
-    const qualifiesFreeDelivery = laundryTotal >= FREE_DELIVERY_THRESHOLD;
-    const pickupFee = includePickupDelivery
-      ? qualifiesFreeDelivery
-        ? 0
-        : PICKUP_DELIVERY_BASE_FEE
-      : 0;
-    const grandTotal = laundryTotal + pickupFee;
+    const pickupFee = includePickupDelivery ? selectedCourier.fee : 0;
+    const platformFee = PLATFORM_SERVICE_FEE;
+    const commissionFee = Math.round(laundryTotal * PLATFORM_COMMISSION_RATE);
+    const netPartnerAmount = Math.max(0, laundryTotal - commissionFee);
+    const platformTotalIncome = platformFee + commissionFee;
+    const grandTotal = laundryTotal + pickupFee + platformFee;
 
     return {
       baseSubtotal,
       expressAddition,
       laundryTotal,
       pickupFee,
-      qualifiesFreeDelivery,
+      platformFee,
+      commissionFee,
+      netPartnerAmount,
+      platformTotalIncome,
       grandTotal,
     };
-  }, [selectedService, effectiveQty, effectiveSpeed, includePickupDelivery]);
+  }, [selectedService, effectiveQty, effectiveSpeed, includePickupDelivery, selectedCourier]);
 
   const updateGarmentCount = (id: string, delta: number) => {
     setGarmentCounts((prev) => ({
@@ -97,7 +116,7 @@ export const PriceEstimator: React.FC<PriceEstimatorProps> = ({
   };
 
   return (
-    <section id="estimasi" className="min-h-[calc(100vh-12rem)] py-10 sm:py-14 bg-gradient-to-b from-white to-sky-50/70">
+    <section id="estimasi" className="min-h-[calc(100vh-12rem)] py-10 sm:py-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {onNavigate && (
           <button
@@ -123,7 +142,7 @@ export const PriceEstimator: React.FC<PriceEstimatorProps> = ({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 space-y-6 rounded-2xl border border-sky-200/80 bg-sky-50/50 p-6 sm:p-7">
+          <div className="lg:col-span-7 space-y-6 rounded-3xl border border-sky-200/80 bg-white/95 backdrop-blur-md p-6 sm:p-7 card-elevated">
             <div>
               <label
                 htmlFor="calc-service-select"
@@ -346,32 +365,83 @@ export const PriceEstimator: React.FC<PriceEstimatorProps> = ({
               </button>
             </div>
 
-            <label className="flex items-start gap-3 p-4 rounded-xl border border-zinc-200 bg-white cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includePickupDelivery}
-                onChange={(e) => setIncludePickupDelivery(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-rose-600 rounded"
-              />
-              <div>
-                <p className="text-sm font-semibold text-zinc-900">
-                  Antar-Jemput Langsung ke Lokasi (Pickup & Delivery)
-                </p>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Ongkos flat {formatRupiah(PICKUP_DELIVERY_BASE_FEE)} atau GRATIS untuk transaksi
-                  mulai {formatRupiah(FREE_DELIVERY_THRESHOLD)}.
-                </p>
-              </div>
-            </label>
+            <div className="p-4 rounded-xl border border-zinc-200 bg-white space-y-3">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includePickupDelivery}
+                  onChange={(e) => setIncludePickupDelivery(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-rose-600 rounded"
+                />
+                <div>
+                  <p className="text-sm font-semibold text-zinc-900">
+                    Gunakan Kurir Antar-Jemput GrabExpress / GoSend (Pickup &amp; Delivery)
+                  </p>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Ongkos kurir dibayarkan penuh ke mitra driver GrabExpress atau GoSend (Gojek). Hapus
+                    centang jika antar/ambil sendiri ke outlet.
+                  </p>
+                </div>
+              </label>
+
+              {includePickupDelivery && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-zinc-100">
+                  {COURIER_PARTNERS.map((courier) => {
+                    const isSelected = courierProviderId === courier.id;
+                    return (
+                      <button
+                        key={courier.id}
+                        type="button"
+                        onClick={() => setCourierProviderId(courier.id)}
+                        className={`px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                          isSelected
+                            ? 'border-rose-600 bg-rose-50/50 ring-1 ring-rose-600'
+                            : 'border-zinc-200 bg-zinc-50/50 hover:border-zinc-300'
+                        }`}
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-zinc-900">{courier.name}</p>
+                          <p className="text-[11px] text-zinc-500">{courier.eta}</p>
+                        </div>
+                        <span className="font-mono text-xs font-bold text-zinc-900 tabular-nums">
+                          {formatRupiah(courier.fee)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(selectedService.unit === 'kg'
+                ? effectiveQty > 15
+                : selectedService.id === 'paket-hemat-kost' && effectiveQty * 5 > 15) && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex items-start gap-2.5 text-xs leading-relaxed"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      Peringatan Batas Muatan Motor (
+                      {selectedService.unit === 'kg' ? effectiveQty : effectiveQty * 5} kg &gt; 15 kg)
+                    </p>
+                    <p className="text-amber-900 mt-0.5">
+                      Kurir motor GrabExpress / GoSend maksimal membawa 15 kg sekali jalan. Sebaiknya
+                      bagi menjadi 2 pesanan atau hapus centang kurir untuk antar sendiri ke outlet.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl border border-zinc-200 bg-zinc-900 text-zinc-50 p-6 sm:p-7">
-            <div className="flex items-center justify-between pb-4 border-b border-zinc-800">
+          <div className="lg:col-span-5 rounded-3xl border border-slate-800 bg-slate-900 text-slate-50 p-6 sm:p-7 shadow-[0_24px_48px_-18px_rgba(15,23,42,0.35)]">
+            <div className="flex items-center justify-between pb-4 border-b border-dashed border-slate-700">
               <div className="flex items-center gap-2">
                 <Calculator className="w-5 h-5 text-rose-400" />
                 <h3 className="font-display text-lg font-bold">Ringkasan Estimasi Biaya</h3>
               </div>
-              <span className="font-mono text-xs text-zinc-400">Otomatis</span>
+              <span className="font-mono text-xs text-slate-400">Otomatis</span>
             </div>
 
             <div className="py-5 space-y-3.5 text-sm border-b border-zinc-800">
@@ -404,13 +474,20 @@ export const PriceEstimator: React.FC<PriceEstimatorProps> = ({
               )}
 
               <div className="flex items-center justify-between gap-4">
-                <span className="text-zinc-400">Ongkos Pickup & Delivery</span>
+                <span className="text-zinc-400">
+                  Ongkos Kurir {includePickupDelivery ? selectedCourier.name : ''}
+                </span>
                 <span className="font-mono tabular-nums">
                   {!includePickupDelivery
                     ? 'Rp 0 (Antar sendiri)'
-                    : calculation.qualifiesFreeDelivery
-                      ? 'GRATIS (Min. Rp 45rb)'
-                      : formatRupiah(calculation.pickupFee)}
+                    : formatRupiah(calculation.pickupFee)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-zinc-400">Biaya Layanan Aplikasi</span>
+                <span className="font-mono tabular-nums">
+                  {formatRupiah(calculation.platformFee)}
                 </span>
               </div>
 
@@ -424,14 +501,37 @@ export const PriceEstimator: React.FC<PriceEstimatorProps> = ({
               </div>
             </div>
 
-            <div className="py-5">
+            <div className="py-5 space-y-4">
               <div className="flex items-baseline justify-between gap-4">
                 <span className="text-sm text-zinc-300">Total Estimasi Pembayaran</span>
                 <span className="font-mono text-2xl sm:text-3xl font-bold text-white tabular-nums">
                   {formatRupiah(calculation.grandTotal)}
                 </span>
               </div>
-              <p className="text-xs text-zinc-400 mt-2">
+
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5 space-y-1.5 text-xs">
+                <p className="font-semibold text-zinc-300">Alokasi Otomatis 3 Pihak:</p>
+                <div className="flex items-center justify-between text-zinc-400">
+                  <span>Pemilik Usaha Laundry (92% jasa)</span>
+                  <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                    {formatRupiah(calculation.netPartnerAmount)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-zinc-400">
+                  <span>Kurir {selectedCourier.name} (100% ongkos)</span>
+                  <span className="font-mono font-semibold text-zinc-200 tabular-nums">
+                    {formatRupiah(calculation.pickupFee)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-zinc-400">
+                  <span>Aplikasi LaundryExpress ({formatRupiah(PLATFORM_SERVICE_FEE)} + komisi 8%)</span>
+                  <span className="font-mono font-semibold text-zinc-200 tabular-nums">
+                    {formatRupiah(calculation.platformTotalIncome)}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-xs text-zinc-400">
                 Berat final akan diverifikasi oleh kurir menggunakan timbangan digital saat
                 penjemputan di lokasi Anda.
               </p>
