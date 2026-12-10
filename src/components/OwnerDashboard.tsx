@@ -507,6 +507,19 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                           </p>
                         )}
 
+                        {(order.appliedVoucherCode || order.nftKgCovered) && (
+                          <p className="text-xs font-semibold text-sky-800">
+                            Loyalitas:{' '}
+                            {order.nftKgCovered
+                              ? `Pass NFT Bulanan (${order.nftKgCovered} kg · ${order.nftPassTokenId || 'Terverifikasi'})`
+                              : ''}
+                            {order.nftKgCovered && order.appliedVoucherCode ? ' + ' : ''}
+                            {order.appliedVoucherCode
+                              ? `Voucher ${order.appliedVoucherCode}`
+                              : ''}
+                          </p>
+                        )}
+
                         {order.customerRating && (
                           <p className="text-xs text-amber-700 font-semibold">
                             Rating Pelanggan: ★ {order.customerRating}.0/5

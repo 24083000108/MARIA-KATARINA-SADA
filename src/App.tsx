@@ -11,8 +11,11 @@ import { ProfileAddressView } from './components/ProfileAddressView';
 import { ServiceCatalog } from './components/ServiceCatalog';
 import {
   INITIAL_LAUNDRY_PARTNERS,
+  INITIAL_LOYALTY_STATE,
   INITIAL_ORDERS,
   INITIAL_REMINDER,
+  LOYALTY_VOUCHER_CATALOG,
+  NFT_PASS_PLANS,
   ORDER_STATUS_STEPS,
   PERSONA_PRESETS,
 } from './data/services';
@@ -20,6 +23,7 @@ import {
   CartItem,
   DeliverySpeed,
   LaundryPartner,
+  LoyaltyState,
   Order,
   OrderStatus,
   UserProfile,
@@ -31,6 +35,7 @@ const STORAGE_KEYS = {
   orders: 'laundryexpress_orders_v1',
   reminder: 'laundryexpress_reminder_v1',
   partners: 'laundryexpress_partners_v1',
+  loyalty: 'laundryexpress_loyalty_v1',
   session: 'laundryexpress_auth_session_v1',
 };
 
@@ -175,6 +180,9 @@ export default function App() {
   const [reminder, setReminder] = useState<WashReminder>(() =>
     readStorage<WashReminder>(STORAGE_KEYS.reminder, INITIAL_REMINDER)
   );
+  const [loyalty, setLoyalty] = useState<LoyaltyState>(() =>
+    readStorage<LoyaltyState>(STORAGE_KEYS.loyalty, INITIAL_LOYALTY_STATE)
+  );
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [deliverySpeed, setDeliverySpeed] = useState<DeliverySpeed>('reguler');
@@ -215,6 +223,14 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [reminder]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.loyalty, JSON.stringify(loyalty));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [loyalty]);
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -394,8 +410,142 @@ export default function App() {
     setIsCartOpen(true);
   };
 
+  const handleClaimVoucher = (catalogId: string) => {
+    const item = LOYALTY_VOUCHER_CATALOG.find((v) => v.id === catalogId);
+    if (!item) return;
+
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const rand4 = String(Math.floor(1000 + Math.random() * 9000));
+
+    setLoyalty((prev) => {
+      if (prev.tokenBalance < item.tokenCost) return prev;
+      return {
+        ...prev,
+        tokenBalance: prev.tokenBalance - item.tokenCost,
+        vouchers: [
+          {
+            id: `vch-${Date.now()}`,
+            code: `${item.codePrefix}-${rand4}`,
+            title: item.title,
+            tokenCost: item.tokenCost,
+            discountAmount: item.discountAmount,
+            minOrderAmount: item.minOrderAmount,
+            tokenId: `#LXP-VCH-${rand4}`,
+            claimedAt: `Hari ini, ${hh}:${mm} WIB`,
+            used: false,
+          },
+          ...prev.vouchers,
+        ],
+        history: [
+          {
+            id: `lh-${Date.now()}`,
+            timestamp: `Hari ini, ${hh}:${mm} WIB`,
+            label: `Tukar ${item.title}`,
+            delta: -item.tokenCost,
+          },
+          ...prev.history,
+        ].slice(0, 12),
+      };
+    });
+  };
+
+  const handleMintNftPass = (planId: string, payWith: 'tokens' | 'qris_sim') => {
+    const plan = NFT_PASS_PLANS.find((p) => p.id === planId);
+    if (!plan) return;
+
+    const now = new Date();
+    const expiry = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const expiryLabel = expiry.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const rand4 = String(Math.floor(1000 + Math.random() * 9000));
+
+    setLoyalty((prev) => {
+      if (payWith === 'tokens' && prev.tokenBalance < plan.tokenCost) return prev;
+      const bonusTokens = payWith === 'qris_sim' ? 25 : 0;
+      const delta = payWith === 'tokens' ? -plan.tokenCost : bonusTokens;
+      return {
+        ...prev,
+        tokenBalance: prev.tokenBalance + delta,
+        totalEarnedTokens: prev.totalEarnedTokens + bonusTokens,
+        nftPass: {
+          id: `nft-${Date.now()}`,
+          tokenId: `#NFT-PASS-${rand4}`,
+          name: plan.name,
+          tier: plan.tier,
+          totalKg: plan.totalKg,
+          remainingKg: plan.totalKg,
+          validUntil: expiryLabel,
+          mintedAt: `Hari ini, ${hh}:${mm} WIB`,
+          active: true,
+        },
+        history: [
+          {
+            id: `lh-${Date.now()}`,
+            timestamp: `Hari ini, ${hh}:${mm} WIB`,
+            label:
+              payWith === 'tokens'
+                ? `Mint ${plan.name} (Token)`
+                : `Aktifkan ${plan.name} (+25 $LXP Bonus)`,
+            delta,
+          },
+          ...prev.history,
+        ].slice(0, 12),
+      };
+    });
+  };
+
   const handlePlaceOrder = (newOrder: Order) => {
     setOrders((prev) => [newOrder, ...prev]);
+
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const reward = newOrder.tokenRewardEarned ?? 20;
+
+    setLoyalty((prev) => {
+      const updatedVouchers = newOrder.appliedVoucherCode
+        ? prev.vouchers.map((v) =>
+            v.code === newOrder.appliedVoucherCode ? { ...v, used: true } : v
+          )
+        : prev.vouchers;
+
+      let updatedNftPass = prev.nftPass;
+      if (updatedNftPass && newOrder.nftKgCovered && newOrder.nftKgCovered > 0) {
+        const nextRemaining = Math.max(0, updatedNftPass.remainingKg - newOrder.nftKgCovered);
+        updatedNftPass = {
+          ...updatedNftPass,
+          remainingKg: nextRemaining,
+          active: nextRemaining > 0,
+        };
+      }
+
+      return {
+        ...prev,
+        tokenBalance: prev.tokenBalance + reward,
+        totalEarnedTokens: prev.totalEarnedTokens + reward,
+        vouchers: updatedVouchers,
+        nftPass: updatedNftPass,
+        history: [
+          {
+            id: `lh-ord-${Date.now()}`,
+            timestamp: `Hari ini, ${hh}:${mm} WIB`,
+            label: `Reward Order #${newOrder.id}${
+              newOrder.nftKgCovered ? ` (Pass NFT -${newOrder.nftKgCovered} kg)` : ''
+            }`,
+            delta: reward,
+          },
+          ...prev.history,
+        ].slice(0, 12),
+      };
+    });
+
     setSelectedOrderId(newOrder.id);
     setCart([]);
     setDeliverySpeed('reguler');
@@ -629,6 +779,9 @@ export default function App() {
               <ProfileAddressView
                 profile={profile}
                 orders={orders}
+                loyalty={loyalty}
+                onClaimVoucher={handleClaimVoucher}
+                onMintNftPass={handleMintNftPass}
                 onSaveProfile={(updated) => setProfile(updated)}
                 onOpenLogin={() => handleOpenAuthPage('login')}
                 onLogout={handleLogout}
@@ -653,6 +806,7 @@ export default function App() {
           onUpdateQuantity={handleUpdateQuantity}
           onRemoveItem={handleRemoveItem}
           profile={profile}
+          loyalty={loyalty}
           onGoToProfile={() => navigateTo('profil')}
           onPlaceOrder={handlePlaceOrder}
         />

@@ -8,6 +8,7 @@ import {
   PaymentMethodId,
   UserProfile,
   WashReminder,
+  LoyaltyState,
 } from '../types/laundry';
 
 export const INITIAL_LAUNDRY_PARTNERS: LaundryPartner[] = [
@@ -583,6 +584,7 @@ export const INITIAL_ORDERS: Order[] = [
     status: 'dicuci',
     estimatedCompletion: 'Selesai & diantar sebelum 06:30 WIB besok',
     confirmedReceived: false,
+    tokenRewardEarned: 49,
     notifications: [
       {
         id: 'n1',
@@ -617,6 +619,116 @@ export const INITIAL_REMINDER: WashReminder = {
   channel: 'App & WhatsApp',
 };
 
+export const LOYALTY_VOUCHER_CATALOG: {
+  id: string;
+  codePrefix: string;
+  title: string;
+  desc: string;
+  tokenCost: number;
+  discountAmount: number;
+  minOrderAmount: number;
+}[] = [
+  {
+    id: 'vch-ongkir',
+    codePrefix: 'LXP-ONGKIR',
+    title: 'Voucher Gratis Ongkir Motor',
+    desc: 'Potongan Rp 4.000 ongkos kurir motor di seluruh outlet mitra.',
+    tokenCost: 40,
+    discountAmount: 4000,
+    minOrderAmount: 10000,
+  },
+  {
+    id: 'vch-hemat-5k',
+    codePrefix: 'LXP-HEMAT5',
+    title: 'Voucher Diskon Cuci Rp 5.000',
+    desc: 'Potongan langsung Rp 5.000 untuk layanan kiloan maupun satuan.',
+    tokenCost: 50,
+    discountAmount: 5000,
+    minOrderAmount: 15000,
+  },
+  {
+    id: 'vch-express-10k',
+    codePrefix: 'LXP-KILAT10',
+    title: 'Voucher Express Kilat Rp 10.000',
+    desc: 'Diskon Rp 10.000 berlaku di semua 8+ mitra outlet LaundryExpress.',
+    tokenCost: 90,
+    discountAmount: 10000,
+    minOrderAmount: 25000,
+  },
+];
+
+export const NFT_PASS_PLANS: {
+  id: string;
+  tier: 'Silver 15 kg' | 'Gold 30 kg';
+  name: string;
+  totalKg: number;
+  tokenCost: number;
+  priceRp: number;
+  desc: string;
+}[] = [
+  {
+    id: 'pass-silver',
+    tier: 'Silver 15 kg',
+    name: 'NFT Pass Kiloan Mahasiswa (15 kg)',
+    totalKg: 15,
+    tokenCost: 150,
+    priceRp: 65000,
+    desc: 'Kuota 15 kg/bulan cuci kiloan berlaku di semua outlet mitra LaundryExpress.',
+  },
+  {
+    id: 'pass-gold',
+    tier: 'Gold 30 kg',
+    name: 'NFT Pass Kiloan Super (30 kg)',
+    totalKg: 30,
+    tokenCost: 280,
+    priceRp: 120000,
+    desc: 'Kuota 30 kg/bulan berlaku lintas seluruh mitra outlet + prioritas antrean.',
+  },
+];
+
+export const INITIAL_LOYALTY_STATE: LoyaltyState = {
+  tokenBalance: 165,
+  totalEarnedTokens: 215,
+  vouchers: [
+    {
+      id: 'vch-init-1',
+      code: 'LXP-HEMAT5-1042',
+      title: 'Voucher Diskon Cuci Rp 5.000',
+      tokenCost: 50,
+      discountAmount: 5000,
+      minOrderAmount: 15000,
+      tokenId: '#LXP-VCH-1042',
+      claimedAt: 'Aktif · Berlaku Semua Mitra',
+      used: false,
+    },
+  ],
+  nftPass: null,
+  history: [
+    {
+      id: 'lh-1',
+      timestamp: 'Hari ini, 20:16 WIB',
+      label: 'Reward Order #LX-2026-0412 (Express Kilat)',
+      delta: 49,
+    },
+    {
+      id: 'lh-2',
+      timestamp: '3 hari lalu',
+      label: 'Tukar Voucher Diskon Cuci Rp 5.000',
+      delta: -50,
+    },
+    {
+      id: 'lh-3',
+      timestamp: '5 hari lalu',
+      label: 'Bonus Pelanggan Rutin Mingguan (4x Cuci)',
+      delta: 166,
+    },
+  ],
+};
+
+export function calculateOrderTokenReward(subtotalLaundry: number, isExpress: boolean): number {
+  return Math.max(15, Math.round(subtotalLaundry / 1000) + (isExpress ? 15 : 5));
+}
+
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -634,7 +746,8 @@ export function getOrderPaymentBreakdown(order: Order) {
   const netPartnerAmount =
     order.netPartnerAmount ?? Math.max(0, laundryGross - commissionFee);
   const platformTotalIncome = platformFee + commissionFee;
-  const grandTotal = laundryGross + courierFee + platformFee;
+  const loyaltyDiscount = order.loyaltyDiscountAmount ?? 0;
+  const grandTotal = Math.max(0, laundryGross + courierFee + platformFee - loyaltyDiscount);
 
   return {
     laundryGross,
@@ -643,6 +756,8 @@ export function getOrderPaymentBreakdown(order: Order) {
     commissionFee,
     netPartnerAmount,
     platformTotalIncome,
+    loyaltyDiscount,
     grandTotal,
   };
 }
+

@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   Banknote,
   Calendar,
   CheckCircle2,
   Clock,
+  Coins,
   CreditCard,
   MapPin,
   Minus,
@@ -13,6 +15,7 @@ import {
   Plus,
   QrCode,
   ShoppingBag,
+  Ticket,
   Trash2,
   Truck,
   X,
@@ -26,6 +29,7 @@ import {
   PLATFORM_COMMISSION_RATE,
   PLATFORM_SERVICE_FEE,
   assignCourierDriver,
+  calculateOrderTokenReward,
   formatRupiah,
   getOrderPaymentBreakdown,
 } from '../data/services';
@@ -34,6 +38,7 @@ import {
   CourierProviderId,
   DeliverySpeed,
   LaundryPartner,
+  LoyaltyState,
   Order,
   OrderItemSnapshot,
   PaymentMethodId,
@@ -53,6 +58,7 @@ interface CartCheckoutDrawerProps {
   onUpdateQuantity: (serviceId: string, quantity: number) => void;
   onRemoveItem: (serviceId: string) => void;
   profile: UserProfile;
+  loyalty?: LoyaltyState;
   onGoToProfile: () => void;
   onPlaceOrder: (order: Order) => void;
 }
@@ -69,6 +75,7 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   onUpdateQuantity,
   onRemoveItem,
   profile,
+  loyalty,
   onGoToProfile,
   onPlaceOrder,
 }) => {
@@ -77,6 +84,8 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const [courierProviderId, setCourierProviderId] = useState<CourierProviderId>('grab');
   const [deliveryBackToKost, setDeliveryBackToKost] = useState<boolean>(true);
   const [paymentMethodId, setPaymentMethodId] = useState<PaymentMethodId>('qris');
+  const [selectedVoucherId, setSelectedVoucherId] = useState<string>('');
+  const [useNftPass, setUseNftPass] = useState<boolean>(false);
   const [addressError, setAddressError] = useState<string>('');
   const [pendingQrisOrder, setPendingQrisOrder] = useState<Order | null>(null);
   const [qrisSecondsLeft, setQrisSecondsLeft] = useState<number>(900);
@@ -99,12 +108,27 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
   const selectedCourier =
     COURIER_PARTNERS.find((c) => c.id === courierProviderId) || COURIER_PARTNERS[0];
 
+  const availableVouchers = useMemo(
+    () => (loyalty?.vouchers ?? []).filter((v) => !v.used),
+    [loyalty]
+  );
+
+  const activeVoucher =
+    availableVouchers.find((v) => v.id === selectedVoucherId) || null;
+
+  const activeNftPass =
+    loyalty?.nftPass && loyalty.nftPass.active && loyalty.nftPass.remainingKg > 0
+      ? loyalty.nftPass
+      : null;
+
   const cartDetails = useMemo(() => {
     const snapshots: OrderItemSnapshot[] = [];
     let baseSubtotal = 0;
     let expressAdded = 0;
     let hasExpressEligible = false;
     let estimatedKg = 0;
+    let kiloanKgTotal = 0;
+    let kiloanSubtotalTotal = 0;
 
     for (const item of cart) {
       const srv = LAUNDRY_SERVICES.find((s) => s.id === item.serviceId);
@@ -123,6 +147,11 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         : srv.price;
       const baseLine = srv.price * item.quantity;
       const lineTotal = unitPrice * item.quantity;
+
+      if (srv.unit === 'kg') {
+        kiloanKgTotal += item.quantity;
+        kiloanSubtotalTotal += lineTotal;
+      }
 
       baseSubtotal += baseLine;
       expressAdded += lineTotal - baseLine;
@@ -144,7 +173,28 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
     const commissionFee = Math.round(subtotalLaundry * PLATFORM_COMMISSION_RATE);
     const netPartnerAmount = Math.max(0, subtotalLaundry - commissionFee);
     const platformTotalIncome = platformFee + commissionFee;
-    const totalAmount = subtotalLaundry + pickupDeliveryFee + platformFee;
+
+    let nftKgCovered = 0;
+    let nftDiscount = 0;
+    if (useNftPass && activeNftPass && kiloanKgTotal > 0) {
+      nftKgCovered = Math.min(kiloanKgTotal, activeNftPass.remainingKg);
+      const avgKgPrice = kiloanSubtotalTotal / kiloanKgTotal;
+      nftDiscount = Math.round(avgKgPrice * nftKgCovered);
+    }
+
+    const voucherEligible =
+      activeVoucher && subtotalLaundry >= activeVoucher.minOrderAmount;
+    const voucherDiscount = voucherEligible ? activeVoucher.discountAmount : 0;
+
+    const grossTotal = subtotalLaundry + pickupDeliveryFee + platformFee;
+    const loyaltyDiscountAmount = Math.min(grossTotal, nftDiscount + voucherDiscount);
+    const totalAmount = Math.max(0, grossTotal - loyaltyDiscountAmount);
+
+    const isExpressAny =
+      deliverySpeed === 'express' ||
+      snapshots.some((i) => i.serviceId === 'express-seragam-mendesak');
+    const tokenRewardEarned =
+      snapshots.length === 0 ? 0 : calculateOrderTokenReward(subtotalLaundry, isExpressAny);
 
     return {
       snapshots,
@@ -156,11 +206,25 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
       commissionFee,
       netPartnerAmount,
       platformTotalIncome,
+      kiloanKgTotal,
+      nftKgCovered,
+      voucherDiscount,
+      voucherEligible,
+      loyaltyDiscountAmount,
       totalAmount,
       hasExpressEligible,
       estimatedKg,
+      tokenRewardEarned,
     };
-  }, [cart, deliverySpeed, deliveryBackToKost, selectedCourier]);
+  }, [
+    cart,
+    deliverySpeed,
+    deliveryBackToKost,
+    selectedCourier,
+    useNftPass,
+    activeNftPass,
+    activeVoucher,
+  ]);
 
   if (!isOpen) return null;
 
@@ -232,6 +296,13 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
         ? 'Selesai & diantar dalam 6–8 jam (prioritas Express)'
         : 'Selesai & diantar dalam 36–48 jam (Reguler)',
       confirmedReceived: false,
+      tokenRewardEarned: cartDetails.tokenRewardEarned,
+      loyaltyDiscountAmount: cartDetails.loyaltyDiscountAmount || undefined,
+      appliedVoucherCode:
+        cartDetails.voucherEligible && activeVoucher ? activeVoucher.code : undefined,
+      nftKgCovered: cartDetails.nftKgCovered > 0 ? cartDetails.nftKgCovered : undefined,
+      nftPassTokenId:
+        cartDetails.nftKgCovered > 0 && activeNftPass ? activeNftPass.tokenId : undefined,
       notifications: [
         {
           id: `notif-${Date.now()}`,
@@ -397,6 +468,14 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                           {formatRupiah(qrisBreakdown.platformFee)}
                         </span>
                       </div>
+                      {qrisBreakdown.loyaltyDiscount > 0 && (
+                        <div className="flex items-center justify-between text-emerald-700 font-semibold">
+                          <span>Diskon Loyalitas / Pass NFT</span>
+                          <span className="font-mono tabular-nums">
+                            -{formatRupiah(qrisBreakdown.loyaltyDiscount)}
+                          </span>
+                        </div>
+                      )}
                       <div className="pt-1.5 border-t border-zinc-200 flex items-center justify-between font-bold text-zinc-900">
                         <span>Total Tagihan QRIS</span>
                         <span className="font-mono tabular-nums">
@@ -783,9 +862,108 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                 </label>
               </div>
 
+              {loyalty && (
+                <div>
+                  <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">
+                    5. Token Loyalitas &amp; Pass NFT Bulanan
+                  </h3>
+
+                  <div className="space-y-3">
+                    {activeNftPass && (
+                      <label
+                        className={`flex items-start justify-between gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
+                          useNftPass
+                            ? 'border-sky-600 bg-sky-50/70 ring-1 ring-sky-600'
+                            : 'border-zinc-200 bg-white hover:border-sky-300'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={useNftPass}
+                            onChange={(e) => setUseNftPass(e.target.checked)}
+                            disabled={cartDetails.kiloanKgTotal === 0}
+                            className="mt-0.5 w-4 h-4 accent-sky-600"
+                          />
+                          <div>
+                            <p className="text-xs font-bold text-zinc-900 inline-flex items-center gap-1.5">
+                              <Award className="w-3.5 h-3.5 text-sky-700" />
+                              <span>
+                                Pakai Pass NFT ({activeNftPass.tier}) · Sisa {activeNftPass.remainingKg} kg
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-zinc-600 mt-0.5">
+                              {cartDetails.kiloanKgTotal > 0
+                                ? `Menanggung hingga ${Math.min(
+                                    cartDetails.kiloanKgTotal,
+                                    activeNftPass.remainingKg
+                                  )} kg cuci kiloan di ${chosenPartner?.name || 'outlet ini'}.`
+                                : 'Tambahkan layanan kiloan (kg) untuk memakai kuota Pass NFT.'}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-mono text-[11px] font-semibold text-sky-800 shrink-0">
+                          {activeNftPass.tokenId}
+                        </span>
+                      </label>
+                    )}
+
+                    <div className="p-3.5 rounded-xl border border-zinc-200 bg-sky-50/35 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-zinc-800 inline-flex items-center gap-1.5">
+                          <Ticket className="w-3.5 h-3.5 text-rose-600" />
+                          <span>Voucher Token ($LXP)</span>
+                        </span>
+                        <span className="font-mono text-[11px] text-zinc-600 tabular-nums">
+                          Saldo: {loyalty.tokenBalance} $LXP
+                        </span>
+                      </div>
+
+                      {availableVouchers.length === 0 ? (
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-600">
+                          <span>Belum ada voucher aktif.</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onGoToProfile();
+                            }}
+                            className="font-semibold text-rose-700 hover:text-rose-800 cursor-pointer"
+                          >
+                            Tukar Token di Profil →
+                          </button>
+                        </div>
+                      ) : (
+                        <select
+                          aria-label="Pilih voucher token loyalitas"
+                          value={selectedVoucherId}
+                          onChange={(e) => setSelectedVoucherId(e.target.value)}
+                          className="w-full min-h-[38px] px-3 rounded-xl border border-zinc-300 bg-white text-xs font-medium text-zinc-900 focus:outline-none focus:ring-2 focus:ring-rose-600"
+                        >
+                          <option value="">Tidak memakai voucher token</option>
+                          {availableVouchers.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.title} (-{formatRupiah(v.discountAmount)} · min.{' '}
+                              {formatRupiah(v.minOrderAmount)})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {activeVoucher && !cartDetails.voucherEligible && (
+                        <p className="text-[11px] text-amber-800 font-medium">
+                          Minimal jasa laundry {formatRupiah(activeVoucher.minOrderAmount)} untuk
+                          memakai {activeVoucher.code}.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <h3 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">
-                  5. Metode Pembayaran
+                  {loyalty ? '6. Metode Pembayaran' : '5. Metode Pembayaran'}
                 </h3>
                 <div className="space-y-2">
                   {PAYMENT_METHODS.map((pm) => {
@@ -854,6 +1032,26 @@ export const CartCheckoutDrawer: React.FC<CartCheckoutDrawerProps> = ({
                   <span>Biaya Layanan Aplikasi</span>
                   <span className="font-mono tabular-nums">
                     {formatRupiah(cartDetails.platformFee)}
+                  </span>
+                </div>
+                {cartDetails.loyaltyDiscountAmount > 0 && (
+                  <div className="flex justify-between font-semibold text-emerald-700">
+                    <span>
+                      Diskon Loyalitas
+                      {cartDetails.nftKgCovered > 0 ? ` (Pass ${cartDetails.nftKgCovered} kg)` : ''}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      -{formatRupiah(cartDetails.loyaltyDiscountAmount)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between text-amber-800 font-medium">
+                  <span className="inline-flex items-center gap-1">
+                    <Coins className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Reward Token Setelah Pesan</span>
+                  </span>
+                  <span className="font-mono font-bold tabular-nums">
+                    +{cartDetails.tokenRewardEarned} $LXP
                   </span>
                 </div>
                 <div className="pt-2 border-t border-zinc-200 flex justify-between items-baseline text-zinc-900">

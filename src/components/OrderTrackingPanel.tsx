@@ -569,6 +569,29 @@ export const OrderTrackingPanel: React.FC<OrderTrackingPanelProps> = ({
                           </span>
                         </li>
                       )}
+                      {breakdown && breakdown.loyaltyDiscount > 0 && (
+                        <li className="flex justify-between gap-2 text-emerald-700 font-semibold">
+                          <span>
+                            Diskon Loyalitas
+                            {activeOrder.nftKgCovered
+                              ? ` (Pass NFT ${activeOrder.nftKgCovered} kg)`
+                              : activeOrder.appliedVoucherCode
+                                ? ` (${activeOrder.appliedVoucherCode})`
+                                : ''}
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            -{formatRupiah(breakdown.loyaltyDiscount)}
+                          </span>
+                        </li>
+                      )}
+                      {activeOrder.tokenRewardEarned && activeOrder.tokenRewardEarned > 0 && (
+                        <li className="flex justify-between gap-2 text-amber-700 font-semibold">
+                          <span>Reward Token Loyalitas</span>
+                          <span className="font-mono tabular-nums">
+                            +{activeOrder.tokenRewardEarned} $LXP
+                          </span>
+                        </li>
+                      )}
                     </ul>
                     <div className="mt-2 pt-2 border-t border-zinc-200 flex items-center justify-between font-semibold text-zinc-900">
                       <span className="text-xs">

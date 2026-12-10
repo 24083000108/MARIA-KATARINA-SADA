@@ -137,6 +137,11 @@ export interface Order {
   confirmedReceived: boolean;
   customerRating?: number;
   customerReview?: string;
+  tokenRewardEarned?: number;
+  loyaltyDiscountAmount?: number;
+  appliedVoucherCode?: string;
+  nftKgCovered?: number;
+  nftPassTokenId?: string;
   notifications: OrderNotification[];
 }
 
@@ -147,3 +152,43 @@ export interface WashReminder {
   preferredTime: string;
   channel: 'App & WhatsApp' | 'Notifikasi Aplikasi';
 }
+
+export interface LoyaltyVoucher {
+  id: string;
+  code: string;
+  title: string;
+  tokenCost: number;
+  discountAmount: number;
+  minOrderAmount: number;
+  tokenId: string;
+  claimedAt: string;
+  used: boolean;
+}
+
+export interface NftPassMembership {
+  id: string;
+  tokenId: string;
+  name: string;
+  tier: 'Silver 15 kg' | 'Gold 30 kg';
+  totalKg: number;
+  remainingKg: number;
+  validUntil: string;
+  mintedAt: string;
+  active: boolean;
+}
+
+export interface LoyaltyHistoryItem {
+  id: string;
+  timestamp: string;
+  label: string;
+  delta: number;
+}
+
+export interface LoyaltyState {
+  tokenBalance: number;
+  totalEarnedTokens: number;
+  vouchers: LoyaltyVoucher[];
+  nftPass: NftPassMembership | null;
+  history: LoyaltyHistoryItem[];
+}
+
